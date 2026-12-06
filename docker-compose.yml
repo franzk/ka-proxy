@@ -7,8 +7,15 @@ services:
     ports:
       - "80:80"
       - "443:443"
+    environment:
+      - ACME_EMAIL=${ACME_EMAIL:-}
+      - ACME_STAGING=${ACME_STAGING:-}
+      - ALERT_WEBHOOK_URL=${ALERT_WEBHOOK_URL:-}
     volumes:
+      # manual certificates (apps with "certsPath")
       - ${CERTS_PATH}:/etc/ssl/ka-proxy:ro
+      # Let's Encrypt certificates and account (apps without "certsPath")
+      - ${LETSENCRYPT_PATH:-/etc/ssl/ka-proxy-letsencrypt}:/etc/letsencrypt
     networks:
       - ka-proxy-network
 

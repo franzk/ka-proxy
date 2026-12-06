@@ -3,42 +3,17 @@
     "domains": ["example.com", "www.example.com"],
     "service": "frontend-app",
     "port": 80,
-    "certsPath": "/etc/ssl/ka-proxy/example"
+    "maxBodySize": "50m"
   },
   {
     "domains": ["api.example.com"],
     "service": "backend-api",
-    "port": 3000,
-    "certsPath": "/etc/ssl/ka-proxy/example"
+    "port": 3000
   },
   {
-    "domains": ["auth.example.com"],
-    "service": "auth-server",
+    "domains": ["legacy.example.org"],
+    "service": "legacy-app",
     "port": 8080,
-    "certsPath": "/etc/ssl/ka-proxy/example"
-  },
-  {
-    "domains": ["admin.example.com"],
-    "service": "admin-panel",
-    "port": 3001,
-    "certsPath": "/etc/ssl/ka-proxy/example"
-  },
-  {
-    "domains": ["anotherdomain.io", "www.anotherdomain.io"],
-    "service": "second-frontend",
-    "port": 80,
-    "certsPath": "/etc/ssl/ka-proxy/anotherdomain"
-  },
-  {
-    "domains": ["api.anotherdomain.io"],
-    "service": "second-api",
-    "port": 4000,
-    "certsPath": "/etc/ssl/ka-proxy/anotherdomain"
-  },
-  {
-    "domains": ["auth.anotherdomain.io"],
-    "service": "second-auth",
-    "port": 9090,
-    "certsPath": "/etc/ssl/ka-proxy/anotherdomain"
+    "certsPath": "/etc/ssl/ka-proxy/legacy"
   }
 ]

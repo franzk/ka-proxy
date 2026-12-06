@@ -37,11 +37,19 @@ jobs:
           ssh -o StrictHostKeyChecking=no "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}" "mkdir -p $PROXY_DIR"
           scp -o StrictHostKeyChecking=no apps.json ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:${PROXY_DIR}
 
+      - name: Add optional Let's Encrypt settings from secrets to .env
+        env:
+          ACME_EMAIL: ${{ secrets.ACME_EMAIL }}
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+        run: |
+          printf '\nACME_EMAIL=%s\nALERT_WEBHOOK_URL=%s\n' "$ACME_EMAIL" "$ALERT_WEBHOOK_URL" >> .env
+
       - name: Copy Docker and Nginx configuration files
         run: |
           scp -o StrictHostKeyChecking=no Dockerfile ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:${PROXY_DIR}
           scp -o StrictHostKeyChecking=no docker-compose.yml ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:${PROXY_DIR}
           scp -o StrictHostKeyChecking=no generate_nginx_config.sh ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:${PROXY_DIR}
+          scp -o StrictHostKeyChecking=no acme_renew.sh ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:${PROXY_DIR}
           scp -o StrictHostKeyChecking=no .env ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:${PROXY_DIR}
 
       - name: Deploy ka-proxy without stopping shared services

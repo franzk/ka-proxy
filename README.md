@@ -8,6 +8,7 @@ ka-proxy is a Docker-based reverse proxy solution that:
 
 - Routes traffic to different services based on domain names
 - Handles SSL termination
+- Obtains and renews Let's Encrypt certificates automatically (or uses your own certificates)
 - Automatically redirects HTTP traffic to HTTPS
 - Configures itself dynamically based on a JSON configuration file
 - Is designed to be easily deployed and updated via GitHub Actions
@@ -17,7 +18,9 @@ ka-proxy is a Docker-based reverse proxy solution that:
 ## Features
 
 - **Dynamic Configuration**: Define your services and domains in a simple JSON format
-- **SSL Support**: Automatically handles certificates for secure connections
+- **Automatic HTTPS**: Let's Encrypt certificates obtained and renewed automatically, with an optional alert on failure
+- **Resilient**: Nginx starts even when a certificate is not there yet or a service is down
+- **Upload size per app**: configurable `client_max_body_size`
 - **Docker-based**: Runs in a containerized environment for easy deployment
 - **GitHub Actions Integration**: Automated deployment workflow
 - **Zero-downtime Updates**: Updates proxy configuration without affecting other services
@@ -27,8 +30,9 @@ ka-proxy is a Docker-based reverse proxy solution that:
 ### Prerequisites
 
 - Docker and Docker Compose installed on your server
-- SSL certificates for your domains (placed in the directory specified by `CERTS_PATH`)
 - A server with ports 80 and 443 available
+- For Let's Encrypt: DNS records of your domains pointing to the server
+- For manual certificates only: certificates placed in the directory specified by `CERTS_PATH`
 
 ### Setup Steps
 
@@ -48,11 +52,14 @@ ka-proxy is a Docker-based reverse proxy solution that:
 
    Then edit the `apps.json` file to include your domains and services.
 
-3. **Set the certificates path**:
-   Edit the `.env` file to point to your SSL certificates directory:
+3. **Set the certificates paths**:
+   Edit the `.env` file:
 
    ```bash
+   # manual certificates (apps with "certsPath")
    CERTS_PATH=/path/to/your/ssl/certificates
+   # where Let's Encrypt certificates and account are kept on the host
+   LETSENCRYPT_PATH=/etc/ssl/ka-proxy-letsencrypt
    ```
 
 4. **Run the proxy**:
@@ -65,7 +72,15 @@ ka-proxy is a Docker-based reverse proxy solution that:
 
 ### Apps.json Structure
 
-The `apps.json` file is the core configuration file that defines how traffic is routed. Each entry should contain:
+The `apps.json` file is the core configuration file that defines how traffic is routed. Each entry contains:
+
+| Field         | Required | Description                                                                                              |
+| ------------- | -------- | -------------------------------------------------------------------------------------------------------- |
+| `domains`     | yes      | Domains served by the app. The first one names the Let's Encrypt certificate.                            |
+| `service`     | yes      | Docker service name on the `ka-proxy-network` network                                                    |
+| `port`        | yes      | Port of the service                                                                                      |
+| `certsPath`   | no       | Directory holding your own `fullchain.pem` and `privkey.pem`. **Leave it out to use Let's Encrypt.**     |
+| `maxBodySize` | no       | Max request body (uploads), Nginx syntax (`50m`, `1g`). Default: `10m`.                                  |
 
 ```json
 [
@@ -73,50 +88,51 @@ The `apps.json` file is the core configuration file that defines how traffic is 
 		"domains": ["my-project.net", "www.my-project.net"],
 		"service": "landing-page-site",
 		"port": 80,
-		"certsPath": "/etc/ssl/ka-proxy/franzka"
+		"maxBodySize": "50m"
 	},
 	{
-		"domains": ["app.my-project.com"],
-		"service": "ka-front",
+		"domains": ["api.my-project.net"],
+		"service": "my-api",
+		"port": 8080
+	},
+	{
+		"domains": ["app.legacy.com"],
+		"service": "legacy-app",
 		"port": 80,
-		"certsPath": "/etc/ssl/ka-proxy/app.my-project.com"
-	},
-	{
-		"domains": ["api.my-project.com"],
-		"service": "ka-gateway",
-		"port": 8080,
-		"certsPath": "/etc/ssl/ka-proxy/api.my-project.com"
-	},
-	{
-		"domains": ["auth.my-project.com"],
-		"service": "ka-keycloak",
-		"port": 5080,
-		"certsPath": "/etc/ssl/ka-proxy/auth.my-project.com"
+		"certsPath": "/etc/ssl/ka-proxy/legacy"
 	}
 ]
 ```
 
-### SSL Certificates
+Requests for a domain that is not in `apps.json` are refused.
 
-Certificates should be organized in the following directory structure:
+### Let's Encrypt certificates (default)
+
+For each app without `certsPath`, ka-proxy obtains one certificate covering all its `domains` with the HTTP-01 challenge (served on port 80, nothing to create beforehand), then checks it every 12 hours and renews it 30 days before it expires. After each new certificate, Nginx configuration is regenerated and reloaded without downtime.
+
+- While a certificate does not exist yet (first start, DNS not ready), the domain is served with a self-signed placeholder and a new attempt is made every hour.
+- Certificates are stored on the host in `LETSENCRYPT_PATH` (default `/etc/ssl/ka-proxy-letsencrypt`), so they survive rebuilds.
+- Logs: `docker logs ka-proxy 2>&1 | grep acme`. Every failure is logged as `[ka-proxy][acme] ... ERROR: ...`.
+
+Optional environment variables (in `.env`, or as GitHub secrets, see below):
+
+- `ACME_EMAIL`: email given to Let's Encrypt (expiry notices). Without it, no email is registered.
+- `ALERT_WEBHOOK_URL`: URL receiving a POST with a plain text message when a certificate cannot be obtained or renewed, or expires in less than 14 days. Works out of the box with [ntfy](https://ntfy.sh) (`https://ntfy.sh/<your-secret-topic>`, then subscribe to the topic in the ntfy app).
+- `ACME_STAGING=1`: use the Let's Encrypt staging server (for tests, certificates are not trusted by browsers).
+
+### Manual certificates
+
+Apps with `certsPath` use your own certificates, organized as follows:
 
 ```
 CERTS_PATH/
 ├── domain1/
 │   ├── fullchain.pem
 │   ├── privkey.pem
-├── domain2/
-│   ├── fullchain.pem
-│   ├── privkey.pem
 └── ...
 ```
 
-Each domain has its own subdirectory under the CERTS_PATH directory containing the required certificate files:
-
-- `fullchain.pem`: SSL certificate
-- `privkey.pem`: Private key
-
-In your apps.json file, the certsPath property must be an absolute path that is located within the CERTS_PATH directory specified in your .env file. For example, if CERTS_PATH=/etc/ssl/ka-proxy, then your certsPath in apps.json might be /etc/ssl/ka-proxy/domain1.
+`certsPath` must be an absolute path located within `CERTS_PATH` as seen in the container (`/etc/ssl/ka-proxy`), for example `/etc/ssl/ka-proxy/domain1`. If the files are missing, a self-signed placeholder is used and a warning is logged, instead of Nginx failing to start.
 
 ## GitHub Actions Deployment
 
@@ -137,6 +153,8 @@ To use the GitHub Actions workflow, you need to set up the following secrets in 
 - `SSH_USER`: Username for SSH connection
 - `SSH_HOST`: Hostname or IP address of your server
 - `APPS_JSON`: (Optional) Contains the content of your apps.json file - this allows you to keep sensitive domain configuration information secure by storing it as a GitHub secret rather than committing it to the repository
+- `ACME_EMAIL`: (Optional) Email given to Let's Encrypt
+- `ALERT_WEBHOOK_URL`: (Optional) URL called when a certificate cannot be obtained or renewed
 
 ## Technical Details
 
@@ -159,7 +177,7 @@ The `generate_nginx_config.sh` script:
 1. Reads the `apps.json` file during container startup
 2. Dynamically generates the Nginx configuration with server blocks for each domain
 3. Configures HTTP to HTTPS redirection
-4. Sets up SSL termination with the provided certificates
+4. Sets up SSL termination with the Let's Encrypt or manual certificates (or a placeholder while they are missing)
 5. Configures proxy settings to pass the original host and client IP to the backend services
 
 ### Docker Networking
@@ -168,7 +186,8 @@ The proxy creates a Docker network named `ka-proxy-network`. Make sure your serv
 
 ## Troubleshooting
 
-- **Certificate Issues**: Ensure your certificates are correctly named and placed in the specified directory
+- **Certificate Issues**: Look for `[ka-proxy]` warnings and `[ka-proxy][acme]` errors in `docker logs ka-proxy`. For Let's Encrypt, check that the DNS records point to the server and that port 80 is reachable from the Internet
+- **413 Request Entity Too Large**: raise `maxBodySize` for the app
 - **Connection Refused**: Make sure your services are running and accessible within the Docker network named `ka-proxy-network`
 - **Name Resolution**: The proxy uses Docker's internal DNS. Make sure service names match exactly
 
